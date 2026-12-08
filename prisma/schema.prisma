@@ -1,0 +1,520 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  PENDING_VERIFICATION
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum TeamRole {
+  COACH
+  ASSISTANT
+  PLAYER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum TeamStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum SeasonStatus {
+  PLANNED
+  ACTIVE
+  ARCHIVED
+}
+
+enum PlayerStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+enum RosterStatus {
+  ACTIVE
+  INACTIVE
+  LEFT
+}
+
+enum TrainingStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+}
+
+enum HomeAway {
+  HOME
+  AWAY
+  NEUTRAL
+}
+
+enum MatchStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum AvailabilityType {
+  INJURY
+  ILLNESS
+  OTHER
+}
+
+enum AvailabilityStatus {
+  ACTIVE
+  RESOLVED
+}
+
+/// Authentication account. Team roles live on TeamMembership, never here.
+model User {
+  id                String     @id @default(uuid())
+  email             String     @unique
+  passwordHash      String
+  displayName       String
+  status            UserStatus @default(PENDING_VERIFICATION)
+  emailVerifiedAt   DateTime?
+  passwordChangedAt DateTime?
+  sessionVersion    Int        @default(0)
+  lastLoginAt       DateTime?
+  disabledAt        DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  sessions                Session[]
+  authTokens              AuthToken[]
+  memberships             TeamMembership[]     @relation("TeamMembershipUser")
+  membershipsInvited      TeamMembership[]     @relation("TeamMembershipInviter")
+  invitationsSent         TeamInvitation[]     @relation("TeamInvitationInviter")
+  player                  Player?
+  teamsCreated            Team[]               @relation("TeamCreator")
+  seasonsCreated          Season[]             @relation("SeasonCreator")
+  trainingSessionsCreated TrainingSession[]    @relation("TrainingSessionCreator")
+  matchesCreated          Match[]              @relation("MatchCreator")
+  attendanceRecorded      Attendance[]         @relation("AttendanceRecorder")
+  availabilityCreated     PlayerAvailability[] @relation("AvailabilityCreator")
+  auditLogs               AuditLog[]           @relation("AuditActor")
+
+  @@index([status])
+}
+
+/// Server-side session record used for revocation and idle/absolute expiry.
+model Session {
+  id            String    @id @default(uuid())
+  userId        String
+  expiresAt     DateTime
+  idleExpiresAt DateTime
+  lastSeenAt    DateTime  @default(now())
+  revokedAt     DateTime?
+  ipHash        String?
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Single-use email verification or password reset token. Only the hash is stored.
+model AuthToken {
+  id              String        @id @default(uuid())
+  userId          String
+  type            AuthTokenType
+  tokenHash       String        @unique
+  expiresAt       DateTime
+  usedAt          DateTime?
+  requestedIpHash String?
+  createdAt       DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+}
+
+model RateLimitBucket {
+  id           String    @id @default(uuid())
+  keyHash      String
+  action       String
+  windowStart  DateTime
+  count        Int       @default(0)
+  blockedUntil DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([action, keyHash, windowStart])
+  @@index([action, keyHash])
+}
+
+/// Team is the tenant/security boundary.
+model Team {
+  id          String     @id @default(uuid())
+  name        String
+  slug        String     @unique
+  sportCode   String     @default("VOLLEYBALL")
+  timezone    String     @default("UTC")
+  locale      String     @default("en")
+  status      TeamStatus @default(ACTIVE)
+  archivedAt  DateTime?
+  createdById String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  createdBy User @relation("TeamCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  memberships         TeamMembership[]
+  invitations         TeamInvitation[]
+  seasons             Season[]
+  seasonRosters       SeasonRoster[]
+  trainingSessions    TrainingSession[]
+  attendanceRecords   Attendance[]
+  matches             Match[]
+  matchSets           MatchSet[]
+  matchPlayerStats    MatchPlayerStat[]
+  availabilityRecords PlayerAvailability[]
+  auditLogs           AuditLog[]
+
+  @@index([status])
+}
+
+model TeamMembership {
+  id          String           @id @default(uuid())
+  teamId      String
+  userId      String
+  role        TeamRole
+  status      MembershipStatus @default(ACTIVE)
+  joinedAt    DateTime         @default(now())
+  leftAt      DateTime?
+  invitedById String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  team      Team  @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  user      User  @relation("TeamMembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  invitedBy User? @relation("TeamMembershipInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([teamId, userId])
+  @@index([teamId, role])
+  @@index([userId, status])
+}
+
+/// PLAYER invitations must set playerId; this conditional rule is enforced in application code.
+model TeamInvitation {
+  id          String    @id @default(uuid())
+  teamId      String
+  email       String
+  role        TeamRole
+  playerId    String?
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String
+  createdAt   DateTime  @default(now())
+
+  team      Team    @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  player    Player? @relation(fields: [playerId], references: [id], onDelete: Restrict)
+  invitedBy User    @relation("TeamInvitationInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@index([teamId, email])
+  @@index([expiresAt])
+}
+
+/// Season is the operational and historical boundary. One active season per team is enforced in application code.
+model Season {
+  id          String       @id @default(uuid())
+  teamId      String
+  name        String
+  startsOn    DateTime
+  endsOn      DateTime
+  status      SeasonStatus @default(PLANNED)
+  archivedAt  DateTime?
+  createdById String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  team      Team @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  createdBy User @relation("SeasonCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  rosters          SeasonRoster[]
+  trainingSessions TrainingSession[]
+  attendance       Attendance[]
+  matches          Match[]
+  matchSets        MatchSet[]
+  matchPlayerStats MatchPlayerStat[]
+  availability     PlayerAvailability[]
+
+  @@unique([id, teamId])
+  @@unique([teamId, name])
+  @@index([teamId, status])
+  @@index([teamId, startsOn])
+}
+
+/// Athlete identity, independent of an optional login account.
+model Player {
+  id         String       @id @default(uuid())
+  userId     String?      @unique
+  firstName  String
+  lastName   String
+  birthDate  DateTime
+  heightCm   Int?
+  weightKg   Int?
+  photoKey   String?
+  status     PlayerStatus @default(ACTIVE)
+  archivedAt DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  seasonRosters SeasonRoster[]
+  invitations   TeamInvitation[]
+
+  @@index([lastName, firstName])
+  @@index([status])
+}
+
+/// Active jersey uniqueness, one captain per season, and non-negative measurements are enforced in application code.
+model SeasonRoster {
+  id           String       @id @default(uuid())
+  teamId       String
+  seasonId     String
+  playerId     String
+  jerseyNumber Int?
+  positionCode String
+  isCaptain    Boolean      @default(false)
+  status       RosterStatus @default(ACTIVE)
+  joinedAt     DateTime     @default(now())
+  leftAt       DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season Season @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Restrict)
+
+  attendance   Attendance[]
+  matchStats   MatchPlayerStat[]
+  availability PlayerAvailability[]
+
+  @@unique([seasonId, playerId])
+  @@unique([id, teamId, seasonId])
+  @@index([teamId, seasonId, status])
+  @@index([seasonId, jerseyNumber])
+  @@index([playerId])
+}
+
+/// No destructive deletion: cancellation is represented by status.
+model TrainingSession {
+  id              String         @id @default(uuid())
+  teamId          String
+  seasonId        String
+  theme           String
+  startsAt        DateTime
+  endsAt          DateTime
+  durationMinutes Int
+  venue           String
+  status          TrainingStatus @default(SCHEDULED)
+  notes           String?
+  createdById     String
+  version         Int            @default(0)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  team      Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season    Season @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  createdBy User   @relation("TrainingSessionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  attendance Attendance[]
+
+  @@unique([id, teamId, seasonId])
+  @@index([teamId, seasonId, startsAt])
+  @@index([seasonId, status])
+}
+
+model Attendance {
+  id                String           @id @default(uuid())
+  teamId            String
+  seasonId          String
+  trainingSessionId String
+  seasonRosterId    String
+  status            AttendanceStatus
+  lateMinutes       Int?
+  note              String?
+  recordedById      String
+  recordedAt        DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  team            Team            @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season          Season          @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  trainingSession TrainingSession @relation(fields: [trainingSessionId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+  seasonRoster    SeasonRoster    @relation(fields: [seasonRosterId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+  recordedBy      User            @relation("AttendanceRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@unique([trainingSessionId, seasonRosterId])
+  @@index([teamId, seasonId, trainingSessionId])
+  @@index([seasonRosterId, status])
+}
+
+/// Match results are derived from MatchSet; no stored result field.
+model Match {
+  id             String      @id @default(uuid())
+  teamId         String
+  seasonId       String
+  opponentName   String
+  venue          String?
+  homeAway       HomeAway
+  startsAt       DateTime
+  competition    String?
+  round          String?
+  status         MatchStatus @default(SCHEDULED)
+  opponentErrors Int         @default(0)
+  notes          String?
+  createdById    String
+  version        Int         @default(0)
+  lockedAt       DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  team      Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season    Season @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  createdBy User   @relation("MatchCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  sets        MatchSet[]
+  playerStats MatchPlayerStat[]
+
+  @@unique([id, teamId, seasonId])
+  @@index([teamId, seasonId, startsAt])
+  @@index([seasonId, status])
+}
+
+/// Set numbers 1-5 and non-negative scores are enforced in application code.
+model MatchSet {
+  id            String   @id @default(uuid())
+  matchId       String
+  teamId        String
+  seasonId      String
+  setNumber     Int
+  teamScore     Int
+  opponentScore Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  match  Match  @relation(fields: [matchId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season Season @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+
+  @@unique([matchId, setNumber])
+  @@index([teamId, seasonId])
+}
+
+/// Raw volleyball statistics. Points are derived as attacksSuccessful + blocks + aces.
+/// Non-negative counts, aces <= serveAttempts, startingPosition 1-6, and one MVP per match are enforced in application code.
+model MatchPlayerStat {
+  id                   String   @id @default(uuid())
+  matchId              String
+  teamId               String
+  seasonId             String
+  seasonRosterId       String
+  playerNameSnapshot   String
+  jerseyNumberSnapshot Int?
+  positionCodeSnapshot String
+  isStarter            Boolean  @default(false)
+  startingPosition     Int?
+  played               Boolean  @default(false)
+  isMvp                Boolean  @default(false)
+  attacksSuccessful    Int      @default(0)
+  attackAttempts       Int      @default(0)
+  attackErrors         Int      @default(0)
+  blocks               Int      @default(0)
+  serveAttempts        Int      @default(0)
+  aces                 Int      @default(0)
+  digs                 Int      @default(0)
+  /// Unclassified match errors. Excludes attack errors and does not affect points.
+  otherErrors          Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  match        Match        @relation(fields: [matchId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+  team         Team         @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season       Season       @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  seasonRoster SeasonRoster @relation(fields: [seasonRosterId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+
+  @@unique([matchId, seasonRosterId])
+  @@index([seasonRosterId])
+  @@index([teamId, seasonId])
+}
+
+/// Operational availability only. No diagnoses, detailed medical notes, or speculative health fields.
+model PlayerAvailability {
+  id                 String             @id @default(uuid())
+  teamId             String
+  seasonId           String
+  seasonRosterId     String
+  type               AvailabilityType
+  status             AvailabilityStatus @default(ACTIVE)
+  startDate          DateTime
+  expectedReturnDate DateTime?
+  endDate            DateTime?
+  description        String?
+  createdById        String
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  team         Team         @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  season       Season       @relation(fields: [seasonId, teamId], references: [id, teamId], onDelete: Restrict)
+  seasonRoster SeasonRoster @relation(fields: [seasonRosterId, teamId, seasonId], references: [id, teamId, seasonId], onDelete: Restrict)
+  createdBy    User         @relation("AvailabilityCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([teamId, seasonId, status])
+  @@index([seasonRosterId, startDate])
+}
+
+/// Append-only audit trail. Never store passwords, token plaintext, or session secrets.
+model AuditLog {
+  id           String   @id @default(uuid())
+  teamId       String?
+  actorUserId  String?
+  action       String
+  entityType   String
+  entityId     String
+  beforeJson   Json?
+  afterJson    Json?
+  metadataJson Json?
+  requestId    String?
+  ipHash       String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  team  Team? @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([teamId, createdAt])
+  @@index([action, createdAt])
+  @@index([actorUserId])
+  @@index([entityType, entityId])
+}

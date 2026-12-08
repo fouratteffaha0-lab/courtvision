@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy-900: #14213D;
+  --color-navy-800: #1D2B4A;
+  --color-ink: #1B2540;
+  --color-muted: #6B7488;
+  --color-orange-500: #F5A340;
+  --color-orange-100: #FEEFD9;
+  --color-orange-700: #A8620F;
+  --color-page-bg: #F5F3EE;
+  --color-card-bg: #FFFFFF;
+  --color-border: #E7E5DF;
+  --color-chip-bg: #EEF1F5;
+
+  --color-green-bg: #E5F3EA;
+  --color-green-text: #1F7A4D;
+  --color-red-bg: #FCE8E6;
+  --color-red-text: #C0392B;
+  --color-amber-bg: #FEEFD9;
+  --color-amber-text: #A8620F;
+  --color-slate-bg: #E9EDF3;
+  --color-slate-text: #4B5568;
+
+  --font-sans: var(--font-inter);
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+
+  --radius-card: 16px;
+  --radius-input: 12px;
+  --radius-badge: 8px;
+  --radius-avatar: 9999px;
+}
+
+@font-face {
+  font-family: var(--font-inter);
+  src: local("Inter"), local("Inter Variable");
+  font-weight: 400 700;
+  font-display: swap;
+  font-style: normal;
+}
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--color-page-bg);
+}
+
+body {
+  background: var(--color-page-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: var(--color-orange-100);
+  color: var(--color-orange-700);
+}
+
+@utility court-grid {
+  background-image:
+    linear-gradient(to right, rgba(20, 33, 61, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 33, 61, 0.08) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(circle at 50% 38%, black, transparent 74%);
+}
+
+@utility court-lines {
+  background-image:
+    linear-gradient(to right, transparent 49.7%, rgba(20, 33, 61, 0.2) 49.7%, rgba(20, 33, 61, 0.2) 50.3%, transparent 50.3%),
+    linear-gradient(to bottom, transparent 49.7%, rgba(20, 33, 61, 0.2) 49.7%, rgba(20, 33, 61, 0.2) 50.3%, transparent 50.3%);
+  border: 1px solid rgba(20, 33, 61, 0.18);
+  border-radius: 999px;
+}
